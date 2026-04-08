@@ -226,11 +226,10 @@ void load_program(char *program_filename) {
     printf("Error: Can't open program file %s\n", program_filename);
     exit(-1);
   }
-
   /* Read in the program. */
 
   ii = 0;
-  while (fscanf(prog, "%x\n", &word) != EOF) {
+  while (fscanf(prog, "%x", &word) == 1) {
     mem_write_32(MEM_TEXT_START + ii, word);
     ii += 4;
   }
