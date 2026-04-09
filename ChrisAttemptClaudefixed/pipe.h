@@ -6,6 +6,7 @@
 #include <limits.h>
 
 #define RISCV_REGS 32
+#define HALT_INSTRUCTION 0x00000000
 
 typedef struct CPU_State_Struct {
   uint32_t PC;		/* program counter */
@@ -22,6 +23,7 @@ typedef struct Pipe_Reg_IFtoDE {
   uint32_t instr;        // fetched instruction
   uint32_t pc;           // PC of this instruction
   bool valid;            // is this a valid instruction (not bubble)
+  bool halt;             // flag to indicate execution halt
 } Pipe_Reg_IFtoDE;
 
 // pipeline register between DE and EX stages
@@ -47,6 +49,7 @@ typedef struct Pipe_Reg_DEtoEX {
   
   uint32_t pc;           // PC of this instruction
   bool valid;            // is this a valid instruction (not bubble)
+  bool halt;             // flag to indicate execution halt
 } Pipe_Reg_DEtoEX;
 
 
@@ -67,6 +70,7 @@ typedef struct Pipe_Reg_EXtoMEM {
   uint8_t rd;            // destination register
   uint32_t pc;           // PC of this instruction
   bool valid;            // is this a valid instruction (not bubble)
+  bool halt;             // flag to indicate execution halt
 } Pipe_Reg_EXtoMEM; 
 
 // pipeline register between MEM and WB stages
@@ -81,6 +85,7 @@ typedef struct Pipe_Reg_MEMtoWB {
   
   uint8_t rd;            // destination register
   bool valid;            // is this a valid instruction (not bubble)
+  bool halt;             // flag to indicate execution halt
 } Pipe_Reg_MEMtoWB;
 
 
