@@ -61,8 +61,6 @@ void pipe_init()
   memset(&Reg_EXtoMEM, 0, sizeof(Pipe_Reg_EXtoMEM));
   memset(&Reg_MEMtoWB, 0, sizeof(Pipe_Reg_MEMtoWB));
 
-  clear_nexts();
-
   Reg_IFtoDE.valid = false;
   Reg_DEtoEX.valid = false;
   Reg_EXtoMEM.valid = false;
@@ -168,14 +166,6 @@ void pipe_stage_mem()
     mem_write_32(Reg_EXtoMEM.alu_result, Reg_EXtoMEM.rs2_val);
   }
 
-  // handle branch taken (update PC, flush earlier stages)
-  if (Reg_EXtoMEM.branch_taken) {
-    CURRENT_STATE.PC = Reg_EXtoMEM.branch_target;
-    flush_IFDE = true;
-    flush_DEEX = true;
-    stat_flush += 2;  // flushed 2 instructions
-  }
-
   Next_MEMtoWB = localnext_MEMtoWB;
 }
 
@@ -201,16 +191,16 @@ void pipe_stage_execute()
   }
 
   // forwarding unit: check if we need forwarded values
-  int32_t alu_input1 = Reg_DEtoEX.rs1_val;  // default: use decoded value
-  int32_t alu_input2 = Reg_DEtoEX.alu_src ? Reg_DEtoEX.imm : Reg_DEtoEX.rs2_val;
+  int32_t alu_input1 = Reg_DEtoEX.rs1_val;  // default: use decoded values
+  int32_t rs2_forwarded = Reg_DEtoEX.rs2_val;
 
   // forward from EX/MEM stage (most recent)
   if (Reg_EXtoMEM.valid && Reg_EXtoMEM.reg_write && Reg_EXtoMEM.rd != 0) {
     if (Reg_EXtoMEM.rd == Reg_DEtoEX.rs1) {
       alu_input1 = Reg_EXtoMEM.alu_result;
     }
-    if (Reg_EXtoMEM.rd == Reg_DEtoEX.rs2 && !Reg_DEtoEX.alu_src) {
-      alu_input2 = Reg_EXtoMEM.alu_result;
+    if (Reg_EXtoMEM.rd == Reg_DEtoEX.rs2) {
+      rs2_forwarded = Reg_EXtoMEM.alu_result;
     }
   }
 
@@ -226,11 +216,14 @@ void pipe_stage_execute()
     }
 
     if (!(Reg_EXtoMEM.valid && Reg_EXtoMEM.reg_write && Reg_EXtoMEM.rd == Reg_DEtoEX.rs2)) {
-      if (Reg_MEMtoWB.rd == Reg_DEtoEX.rs2 && !Reg_DEtoEX.alu_src) {
-        alu_input2 = wb_data;
+      if (Reg_MEMtoWB.rd == Reg_DEtoEX.rs2) {
+        rs2_forwarded= wb_data;
       }
     }
   }
+
+  // Handle rs2 forwarding after to calculate sw value.
+  int32_t alu_input2 = Reg_DEtoEX.alu_src ? Reg_DEtoEX.imm : rs2_forwarded;
 
   // perform ALU operation
   int32_t alu_result = 0;
@@ -255,7 +248,7 @@ void pipe_stage_execute()
   localnext_EXtoMEM.mem_write = Reg_DEtoEX.mem_write;
   localnext_EXtoMEM.mem_to_reg = Reg_DEtoEX.mem_to_reg;
   localnext_EXtoMEM.alu_result = alu_result;
-  localnext_EXtoMEM.rs2_val = alu_input2;  // for sw
+  localnext_EXtoMEM.rs2_val = rs2_forwarded;  // for sw, give "forwarded" write value (could possibly be non-forwarded rs2)
   localnext_EXtoMEM.rd = Reg_DEtoEX.rd;
   localnext_EXtoMEM.pc = Reg_DEtoEX.pc;
   localnext_EXtoMEM.valid = true;
@@ -267,7 +260,13 @@ void pipe_stage_execute()
     // branch taken if alu_result == 1 (rs1 < rs2)
     if (alu_result == 1) {
       localnext_EXtoMEM.branch_taken = true;
-      localnext_EXtoMEM.branch_target = Reg_DEtoEX.pc + Reg_DEtoEX.imm;
+      uint32_t target = Reg_DEtoEX.pc + Reg_DEtoEX.imm;   // Set new PC to branch target
+      localnext_EXtoMEM.branch_target = target;
+      CURRENT_STATE.PC = target;
+      flush_IFDE = true;    // Flush IF and DE (throw way incorrect guess)
+      flush_DEEX = true;
+      halt_fetching = false;  // reset in case halt was fetched. Prevents simulator from prematurely stopping.
+      stat_flush += 2;  // flushed 2 instructions
     }
   }
 
@@ -285,14 +284,6 @@ void pipe_stage_decode()
     localnext_DEtoEX.valid = false;
     Next_DEtoEX = localnext_DEtoEX;
     flush_DEEX = false;
-    return;
-  }
-
-  // handle stall (load-use hazard)
-  if (stall_pipeline) {
-    // insert bubble (nop)
-    localnext_DEtoEX.valid = false;
-    Next_DEtoEX = localnext_DEtoEX;
     return;
   }
 
@@ -451,6 +442,9 @@ void pipe_stage_fetch()
   // handle stall (load-use hazard)
   if (stall_pipeline) {
     // don't fetch new instruction, keep current PC
+    localnext_IFtoDE = Reg_IFtoDE;
+    Next_IFtoDE = localnext_IFtoDE;
+    stall_pipeline = false;
     return;  // Reg_IFtoDE unchanged
   }
 
